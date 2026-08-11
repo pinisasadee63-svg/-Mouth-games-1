@@ -1,0 +1,1315 @@
+<!DOCTYPE html>
+<html lang="th" class="h-full bg-slate-900">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+  <title>WebAR Science Game: Eat to Win - งับอาหารได้คุณประโยชน์</title>
+  
+  <!-- Tailwind CSS -->
+  <script src="https://cdn.tailwindcss.com"></script>
+  
+  <!-- Google Fonts: Prompt -->
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Prompt:wght@300;400;500;600;700;800;900&display=swap" rel="stylesheet">
+
+  <!-- MediaPipe Libraries for WebAR Mouth & Face Tracking -->
+  <script src="https://cdn.jsdelivr.net/npm/@mediapipe/camera_utils/camera_utils.js" crossorigin="anonymous"></script>
+  <script src="https://cdn.jsdelivr.net/npm/@mediapipe/face_mesh/face_mesh.js" crossorigin="anonymous"></script>
+
+  <style>
+    * {
+      font-family: 'Prompt', sans-serif;
+      user-select: none;
+      -webkit-user-select: none;
+    }
+
+    .glass-card {
+      background: rgba(15, 23, 42, 0.82);
+      backdrop-filter: blur(16px);
+      -webkit-backdrop-filter: blur(16px);
+      border: 1px solid rgba(255, 255, 255, 0.18);
+      box-shadow: 0 8px 32px 0 rgba(0, 0, 0, 0.37);
+    }
+
+    .glass-panel {
+      background: rgba(255, 255, 255, 0.08);
+      backdrop-filter: blur(10px);
+      -webkit-backdrop-filter: blur(10px);
+      border: 1px solid rgba(255, 255, 255, 0.15);
+    }
+
+    @keyframes mouthGlow {
+      0%, 100% { transform: scale(1); filter: drop-shadow(0 0 10px rgba(52, 211, 153, 0.8)); }
+      50% { transform: scale(1.08); filter: drop-shadow(0 0 22px rgba(52, 211, 153, 1)); }
+    }
+
+    .mouth-open-glow {
+      animation: mouthGlow 0.6s infinite ease-in-out;
+    }
+
+    @keyframes shake {
+      0%, 100% { transform: translateX(0); }
+      20%, 60% { transform: translateX(-12px); }
+      40%, 80% { transform: translateX(12px); }
+    }
+
+    .screen-shake {
+      animation: shake 0.4s ease-in-out;
+    }
+
+    @keyframes floatUp {
+      0% { opacity: 0; transform: translateY(10px); }
+      100% { opacity: 1; transform: translateY(0); }
+    }
+
+    .animate-float-up {
+      animation: floatUp 0.3s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+    }
+
+    ::-webkit-scrollbar {
+      width: 6px;
+    }
+    ::-webkit-scrollbar-track {
+      background: rgba(15, 23, 42, 0.6);
+    }
+    ::-webkit-scrollbar-thumb {
+      background: rgba(59, 130, 246, 0.6);
+      border-radius: 4px;
+    }
+  </style>
+</head>
+<body class="h-full w-full overflow-hidden bg-slate-950 text-white flex flex-col justify-between select-none">
+
+  <div id="appContainer" class="relative w-full h-full flex flex-col justify-center items-center overflow-hidden">
+    
+    <!-- AR Video Input (Hidden visually, rendered to canvas with mirror correction) -->
+    <video id="webcamVideo" class="hidden" playsinline muted></video>
+
+    <!-- Main AR Game Canvas -->
+    <canvas id="gameCanvas" class="absolute inset-0 w-full h-full object-cover z-0"></canvas>
+
+    <!-- Red Flash Overlay on Wrong Answer -->
+    <div id="damageOverlay" class="absolute inset-0 bg-red-600/30 pointer-events-none opacity-0 transition-opacity duration-200 z-10"></div>
+
+    <div id="hudHeader" class="absolute top-3 left-3 right-3 z-20 flex flex-col gap-2 pointer-events-none">
+      <div class="flex justify-between items-center gap-2">
+        
+        <!-- Score & Current Stage Badge -->
+        <div class="glass-card px-4 py-2 rounded-2xl flex items-center gap-3 shadow-xl">
+          <div class="flex flex-col">
+            <span class="text-[11px] text-blue-300 font-bold uppercase tracking-wider">ด่านปัจจุบัน</span>
+            <span id="levelBadge" class="text-xs md:text-sm font-extrabold text-yellow-400">ด่าน 1: สารอาหารหลัก</span>
+          </div>
+          <div class="h-7 w-px bg-white/20"></div>
+          <div class="flex flex-col">
+            <span class="text-[11px] text-blue-300 font-bold uppercase tracking-wider">คะแนน</span>
+            <span id="scoreText" class="text-lg md:text-2xl font-black text-white">0</span>
+          </div>
+        </div>
+
+        <!-- Controls: Audio, Info Library, Control Mode, Timer -->
+        <div class="flex items-center gap-2 pointer-events-auto">
+          
+          <!-- Sound BGM Toggle -->
+          <button id="toggleAudioBtn" class="glass-card hover:bg-white/20 p-2.5 rounded-2xl text-sm flex items-center justify-center transition shadow-lg" title="เปิด/ปิด เสียงเพลงประกอบ">
+            <span id="audioIcon">🎵</span>
+          </button>
+
+          <!-- Food Knowledge Library Modal Trigger -->
+          <button onclick="openEncyclopedia()" class="glass-card hover:bg-white/20 p-2.5 rounded-2xl text-sm flex items-center gap-1 transition shadow-lg text-amber-300 font-bold" title="เปิดสมุดภาพสารอาหาร">
+            📖 <span class="hidden md:inline text-xs">คลังความรู้</span>
+          </button>
+
+          <!-- Combo Badge -->
+          <div id="comboContainer" class="hidden glass-card px-3 py-2 rounded-2xl border-amber-400/50 bg-amber-500/20 text-amber-300 font-black text-xs md:text-sm flex items-center gap-1 animate-bounce">
+            🔥 <span id="comboText">x2 COMBO</span>
+          </div>
+
+          <!-- Timer Badge -->
+          <div class="glass-card px-3.5 py-2 rounded-2xl flex items-center gap-1.5 shadow-lg">
+            <span id="timerIcon" class="text-base">⏳</span>
+            <span id="timerText" class="text-base md:text-xl font-black text-emerald-400">45s</span>
+          </div>
+
+          <!-- Mode Toggle (AR Camera / Touch Mouse) -->
+          <button id="toggleControlsBtn" class="glass-card hover:bg-white/20 p-2.5 rounded-2xl text-xs flex items-center gap-1 transition shadow-lg" title="สลับโหมดควบคุม">
+            <span id="controlModeIcon">📹</span>
+            <span id="controlModeText" class="hidden md:inline font-bold">AR Cam</span>
+          </button>
+        </div>
+      </div>
+
+      <!-- Main Mission / Question Banner -->
+      <div class="glass-card bg-gradient-to-r from-blue-950/90 via-indigo-900/90 to-purple-950/90 p-3 rounded-2xl text-center border-2 border-blue-400/40 shadow-2xl">
+        <div class="text-xs text-blue-200 font-bold mb-0.5 flex items-center justify-center gap-1">
+          🎯 ภารกิจงับอาหารเพื่อสุขภาพ:
+        </div>
+        <div id="objectiveQuestion" class="text-base md:text-xl font-black text-amber-300 tracking-wide drop-shadow-md">
+          กำลังเตรียมโจทย์วิทยาศาสตร์...
+        </div>
+      </div>
+    </div>
+
+    <!-- Detailed Educational Feedback Banner (Shows exact nutrient breakdown upon ingestion) -->
+    <div id="educationBanner" class="absolute bottom-16 left-4 right-4 md:left-1/2 md:-translate-x-1/2 md:max-w-xl z-20 pointer-events-none opacity-0 transition-all duration-300 transform translate-y-4">
+      <div class="glass-card p-4 rounded-3xl border-2 border-emerald-400/70 bg-slate-900/95 shadow-2xl flex items-center gap-4">
+        <div id="eduEmoji" class="text-4xl p-3 bg-white/10 rounded-2xl flex items-center justify-center shrink-0 shadow-inner">
+          🥗
+        </div>
+        <div class="flex-1 min-w-0">
+          <div class="flex items-center justify-between mb-1">
+            <h4 id="eduFoodName" class="font-extrabold text-base md:text-lg text-emerald-300 truncate">ชื่ออาหาร</h4>
+            <span id="eduNutrientTag" class="text-[10px] font-bold px-2 py-0.5 rounded-full bg-blue-500/30 text-blue-200 border border-blue-400/40">สารอาหารหลัก</span>
+          </div>
+          <p id="eduBenefit" class="text-xs text-slate-200 leading-relaxed font-medium">
+            รายละเอียดคุณประโยชน์ต่อร่างกาย
+          </p>
+          <div id="eduScienceFact" class="text-[11px] text-amber-300 mt-1 font-semibold flex items-center gap-1">
+            💡 <span id="eduFactText">ความรู้เพิ่มเติม</span>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- Status Badge (Mouth Tracking + Audio Visualizer) -->
+    <div id="mouthStatusBadge" class="absolute bottom-3 left-3 z-20 glass-card px-3 py-1.5 rounded-xl text-xs flex items-center gap-2 text-slate-300 pointer-events-none">
+      <span id="mouthStatusDot" class="w-2.5 h-2.5 rounded-full bg-red-500 animate-pulse"></span>
+      <span id="mouthStatusLabel" class="font-bold">สถานะปาก: หุบปาก</span>
+      <span id="fpsCounter" class="text-slate-500 text-[10px] ml-2">60 FPS</span>
+    </div>
+
+    <!-- START GAME OVERLAY MODAL -->
+    <div id="startModal" class="absolute inset-0 z-30 flex items-center justify-center p-4 bg-slate-950/90 backdrop-blur-md">
+      <div class="glass-card max-w-lg w-full p-6 md:p-8 rounded-3xl text-center shadow-2xl border border-white/20 flex flex-col items-center max-h-[95vh] overflow-y-auto">
+        
+        <!-- Game Banner Icon -->
+        <div class="w-20 h-20 rounded-3xl bg-gradient-to-tr from-blue-600 via-indigo-500 to-emerald-400 flex items-center justify-center text-4xl shadow-2xl mb-3 border border-white/30 animate-pulse">
+          😮🥗
+        </div>
+
+        <h1 class="text-2xl md:text-3xl font-black text-transparent bg-clip-text bg-gradient-to-r from-blue-400 via-teal-300 to-amber-300 mb-2">
+          Eat to Win: งับอาหารได้คุณประโยชน์
+        </h1>
+        <p class="text-xs md:text-sm text-slate-300 mb-5 leading-relaxed font-medium">
+          เกมสื่อการเรียนรู้วิทยาศาสตร์ WebAR ระบบตรวจจับใบหน้าเสมือนจริง สนุกกับการอ้าปากงับอาหารให้ตรงสารอาหาร 6 หมู่และประโยชน์ต่อร่างกาย!
+        </p>
+
+        <!-- Instructions -->
+        <div class="w-full space-y-2 mb-5 text-left">
+          <div class="glass-panel p-3 rounded-2xl flex items-center gap-3">
+            <span class="text-2xl">📹</span>
+            <div class="text-xs">
+              <strong class="text-blue-300 block">เปิดกล้อง & ขยับริมฝีปาก:</strong>
+              เลื่อนริมฝีปากตามอาหาร แล้ว <strong class="text-amber-300 font-extrabold">"อ้าปาก"</strong> เพื่องับอาหารที่ตรงกับโจทย์ภารกิจ!
+            </div>
+          </div>
+          <div class="glass-panel p-3 rounded-2xl flex items-center gap-3">
+            <span class="text-2xl">🔊</span>
+            <div class="text-xs">
+              <strong class="text-emerald-300 block">ระบบเสียง & ภาพเสมือนจริง:</strong>
+              เพลิดเพลินกับเสียงเอฟเฟกต์การเคี้ยวอาหาร DYNAMIC SOUND SFX และกราฟิกสารอาหารเสมือนจริง
+            </div>
+          </div>
+        </div>
+
+        <!-- Level Selector -->
+        <div class="w-full mb-5">
+          <label class="block text-xs font-bold text-slate-300 mb-2 text-left">เลือกระดับความรู้ด่านเริ่มต้น:</label>
+          <div class="grid grid-cols-3 gap-2">
+            <button onclick="selectStartLevel(1)" id="lvlBtn1" class="lvl-select-btn py-2.5 px-1 text-xs rounded-xl border border-blue-400 bg-blue-600/50 text-blue-100 font-bold transition">
+              ⭐ ด่าน 1<br><span class="text-[10px] font-normal opacity-90">พลังงานหลัก</span>
+            </button>
+            <button onclick="selectStartLevel(2)" id="lvlBtn2" class="lvl-select-btn py-2.5 px-1 text-xs rounded-xl border border-white/10 bg-white/5 text-slate-400 font-bold hover:bg-white/10 transition">
+              ⭐⭐ ด่าน 2<br><span class="text-[10px] font-normal opacity-90">วิตามิน & แร่ธาตุ</span>
+            </button>
+            <button onclick="selectStartLevel(3)" id="lvlBtn3" class="lvl-select-btn py-2.5 px-1 text-xs rounded-xl border border-white/10 bg-white/5 text-slate-400 font-bold hover:bg-white/10 transition">
+              ⭐⭐⭐ ด่าน 3<br><span class="text-[10px] font-normal opacity-90">ประยุกต์สุขภาพ</span>
+            </button>
+          </div>
+        </div>
+
+        <!-- Start Button -->
+        <button id="startGameBtn" class="w-full py-4 px-6 rounded-2xl bg-gradient-to-r from-blue-500 via-indigo-600 to-emerald-500 hover:from-blue-600 hover:to-emerald-600 font-black text-base text-white shadow-2xl transform active:scale-95 transition duration-200 flex items-center justify-center gap-2">
+          🚀 เริ่มเล่นเกม AR & ฟังเสียงเอฟเฟกต์
+        </button>
+      </div>
+    </div>
+
+    <!-- GAME OVER / SUMMARY MODAL -->
+    <div id="endModal" class="hidden absolute inset-0 z-30 flex items-center justify-center p-4 bg-slate-950/90 backdrop-blur-lg">
+      <div class="glass-card max-w-lg w-full p-6 md:p-8 rounded-3xl text-center shadow-2xl border border-white/20 flex flex-col items-center max-h-[90vh] overflow-y-auto">
+        
+        <div id="endTitleEmoji" class="text-5xl mb-2 animate-bounce">🏆</div>
+        <h2 id="endTitle" class="text-2xl md:text-3xl font-black text-amber-300 mb-1">
+          สรุปผลการเรียนรู้สารอาหาร
+        </h2>
+        <p id="endSubtitle" class="text-xs text-slate-300 mb-4">คุณผ่านภารกิจวิทยาศาสตร์ระดับด่านเรียบร้อยแล้ว!</p>
+
+        <!-- Rating Stars -->
+        <div id="starContainer" class="flex justify-center gap-2 text-3xl mb-4 text-amber-400">
+          ⭐⭐⭐
+        </div>
+
+        <!-- Scoreboard -->
+        <div class="grid grid-cols-3 gap-2 w-full mb-5">
+          <div class="glass-panel p-3 rounded-2xl text-center">
+            <span class="text-[10px] text-slate-300 block font-medium">คะแนนรวม</span>
+            <span id="finalScore" class="text-xl font-black text-blue-400">0</span>
+          </div>
+          <div class="glass-panel p-3 rounded-2xl text-center">
+            <span class="text-[10px] text-slate-300 block font-medium">Combo สูงสุด</span>
+            <span id="finalCombo" class="text-xl font-black text-amber-400">0x</span>
+          </div>
+          <div class="glass-panel p-3 rounded-2xl text-center">
+            <span class="text-[10px] text-slate-300 block font-medium">ความแม่นยำ</span>
+            <span id="finalAccuracy" class="text-xl font-black text-emerald-400">0%</span>
+          </div>
+        </div>
+
+        <!-- Knowledge Summary Card -->
+        <div class="w-full text-left mb-6">
+          <h3 class="text-xs font-bold text-blue-300 uppercase tracking-wider mb-2 flex items-center gap-1">
+            📚 สรุปคุณประโยชน์ของสารอาหารทั้ง 6 ประเภท:
+          </h3>
+          <div class="space-y-2 text-xs max-h-48 overflow-y-auto pr-1">
+            <div class="glass-panel p-2.5 rounded-xl border-l-4 border-amber-400">
+              <strong class="text-amber-300">1. คาร์โบไฮเดรต:</strong> ข้าว, ขนมปัง, แป้ง ➡️ <span class="text-slate-200">เปลี่ยนเป็นน้ำตาลกลูโคส ให้พลังงานหลักแก่ร่างกายและสมอง</span>
+            </div>
+            <div class="glass-panel p-2.5 rounded-xl border-l-4 border-red-400">
+              <strong class="text-red-300">2. โปรตีน:</strong> เนื้อสัตว์, ไข่, นม, ถั่ว ➡️ <span class="text-slate-200">สร้างกล้ามเนื้อ ซ่อมแซมเซลล์และส่วนที่สึกหรอ</span>
+            </div>
+            <div class="glass-panel p-2.5 rounded-xl border-l-4 border-yellow-400">
+              <strong class="text-yellow-300">3. ไขมัน:</strong> น้ำมันพืช, อะโวคาโด, เนย ➡️ <span class="text-slate-200">ให้อบอุ่น ละลายวิตามิน A, D, E, K และปกป้องอวัยวะภายใน</span>
+            </div>
+            <div class="glass-panel p-2.5 rounded-xl border-l-4 border-emerald-400">
+              <strong class="text-emerald-300">4. วิตามิน:</strong> ผลไม้สด, แครอท, ส้ม ➡️ <span class="text-slate-200">เสริมภูมิคุ้มกัน บำรุงสายตา/ผิวพรรณ ป้องกันการป่วย</span>
+            </div>
+            <div class="glass-panel p-2.5 rounded-xl border-l-4 border-teal-400">
+              <strong class="text-teal-300">5. เกลือแร่:</strong> ผักใบเขียว, นมสด, กุ้ง ➡️ <span class="text-slate-200">สร้างกระดูก/ฟันให้แข็งแรง รักษาสมดุลกรด-ด่างในเลือด</span>
+            </div>
+            <div class="glass-panel p-2.5 rounded-xl border-l-4 border-cyan-400">
+              <strong class="text-cyan-300">6. น้ำ:</strong> น้ำดื่มบริสุทธิ์, ผลไม้ฉ่ำน้ำ ➡️ <span class="text-slate-200">ปรับอุณหภูมิร่างกาย ลำเลียงสารอาหาร ขับของเสีย</span>
+            </div>
+          </div>
+        </div>
+
+        <!-- Action Buttons -->
+        <div class="flex gap-3 w-full">
+          <button onclick="restartCurrentLevel()" class="flex-1 py-3.5 rounded-2xl bg-white/10 hover:bg-white/20 font-bold text-sm text-white transition">
+            🔄 เล่นใหม่อีกครั้ง
+          </button>
+          <button onclick="nextLevelOrFinish()" id="nextLvlBtn" class="flex-1 py-3.5 rounded-2xl bg-gradient-to-r from-emerald-500 to-teal-600 hover:from-emerald-600 hover:to-teal-700 font-bold text-sm text-white shadow-xl transition">
+            ⏩ ไปด่านถัดไป
+          </button>
+        </div>
+      </div>
+    </div>
+
+    <!-- ENCYCLOPEDIA / FOOD KNOWLEDGE LIBRARY MODAL -->
+    <div id="encyclopediaModal" class="hidden absolute inset-0 z-40 flex items-center justify-center p-4 bg-slate-950/90 backdrop-blur-xl">
+      <div class="glass-card max-w-2xl w-full p-6 rounded-3xl text-left shadow-2xl border border-white/20 flex flex-col max-h-[85vh]">
+        <div class="flex justify-between items-center mb-4 pb-3 border-b border-white/10">
+          <div class="flex items-center gap-2">
+            <span class="text-3xl">📖</span>
+            <div>
+              <h3 class="text-lg md:text-xl font-extrabold text-amber-300">คลังความรู้สารอาหารเสมือนจริง</h3>
+              <p class="text-xs text-slate-300">เรียนรู้คุณประโยชน์ของอาหารแต่ละชนิดเพื่อสุขภาพที่ดี</p>
+            </div>
+          </div>
+          <button onclick="closeEncyclopedia()" class="p-2 rounded-xl bg-white/10 hover:bg-white/20 text-white font-bold transition">
+            ✕ ปิด
+          </button>
+        </div>
+
+        <!-- Food Cards Grid Container -->
+        <div id="encyclopediaGrid" class="grid grid-cols-1 md:grid-cols-2 gap-3 overflow-y-auto pr-1 flex-1">
+          <!-- Dynamically populated via JavaScript -->
+        </div>
+      </div>
+    </div>
+
+  </div>
+
+  <script>
+    /* ==========================================================================
+       1. EXTENDED FOOD DATABASE & NUTRITIONAL SCIENCE FACTS
+       ========================================================================== */
+    const FOOD_DATABASE = [
+      // คาร์โบไฮเดรต
+      { id: 'rice', name: 'ข้าวกล้อง', nutrient: 'คาร์โบไฮเดรต', category: 'energy', benefit: 'ให้พลังงานหลักแก่ร่างกายและสมอง มีวิตามิน B1 และใยอาหารสูง', scienceFact: 'ย่อยเป็นกลูโคสเพื่อให้เซลล์นำไปใช้เป็นพลังงาน', emoji: '🌾', detailNutrients: 'คาร์โบไฮเดรตเชิงซ้อน, วิตามิน B1, ใยอาหาร' },
+      { id: 'bread', name: 'ขนมปังโฮลวีต', nutrient: 'คาร์โบไฮเดรต', category: 'energy', benefit: 'เติมพลังงานสำหรับการทำกิจกรรมประจำวันอย่างสม่ำเสมอ', scienceFact: 'คาร์โบไฮเดรตเชิงซ้อนช่วยให้อิ่มนาน คุมระดับน้ำตาลในเลือด', emoji: '🍞', detailNutrients: 'คาร์โบไฮเดรต, ไฟเบอร์, ธาตุเหล็ก' },
+      { id: 'noodle', name: 'ก๋วยเตี๋ยว', nutrient: 'คาร์โบไฮเดรต', category: 'energy', benefit: 'แป้งแปรรูปที่ให้พลังงานเร็ว ร่างกายดูดซึมไปใช้ได้ทันที', scienceFact: 'คาร์โบไฮเดรตเชิงเดี่ยว เปลี่ยนเป็นพลังงานได้อย่างรวดเร็ว', emoji: '🍜', detailNutrients: 'แป้งคาร์โบไฮเดรต, พลังงานด่วน' },
+      { id: 'potato', name: 'มันฝรั่ง', nutrient: 'คาร์โบไฮเดรต', category: 'energy', benefit: 'อุดมด้วยโพแทสเซียม คาร์โบไฮเดรต และวิตามิน B6', scienceFact: 'ช่วยสะสมไกลโคเจนในกล้ามเนื้อไว้ใช้ตอนออกกำลังกาย', emoji: '🥔', detailNutrients: 'คาร์โบไฮเดรต, โพแทสเซียม, วิตามิน B6' },
+      { id: 'corn', name: 'ข้าวโพดหวาน', nutrient: 'คาร์โบไฮเดรต', category: 'energy', benefit: 'คาร์โบไฮเดรตพร้อมใยอาหาร ช่วยในการขับถ่ายและให้พลังงาน', scienceFact: 'มีสารลูทีนช่วยบำรุงสายตาคู่กับคาร์โบไฮเดรต', emoji: '🌽', detailNutrients: 'คาร์โบไฮเดรต, ลูทีน, ไฟเบอร์' },
+
+      // โปรตีน
+      { id: 'pork', name: 'เนื้อหมูสันใน', nutrient: 'โปรตีน', category: 'energy', benefit: 'ช่วยซ่อมแซมส่วนที่สึกหรอและสร้างกล้ามเนื้อ', scienceFact: 'ประกอบด้วยกรดอะมิโนจำเป็น 9 ชนิดที่ร่างกายสร้างเองไม่ได้', emoji: '🥩', detailNutrients: 'โปรตีนสมบูรณ์, วิตามิน B12, ธาตุเหล็ก' },
+      { id: 'chicken', name: 'อกไก่', nutrient: 'โปรตีน', category: 'energy', benefit: 'โปรตีนไขมันต่ำ เสริมสร้างเนื้อเยื่อและกล้ามเนื้อให้แข็งแรง', scienceFact: 'สร้างเอนไซม์และฮอร์โมนสำคัญที่ใช้ควบคุมระบบในร่างกาย', emoji: '🍗', detailNutrients: 'โปรตีนคุณภาพสูง, ไนอะซิน, ฟอสฟอรัส' },
+      { id: 'fish', name: 'ปลาแซลมอน', nutrient: 'โปรตีน', category: 'energy', benefit: 'ให้โปรตีนพร้อมกรดไขมันโอเมก้า 3 บำรุงสมองและหัวใจ', scienceFact: 'โอเมก้า 3 ลดการอักเสบและเสริมสร้างเซลล์ประสาทสมอง', emoji: '🐟', detailNutrients: 'โปรตีน, กรดไขมัน Omega-3, วิตามิน D' },
+      { id: 'egg', name: 'ไข่ต้ม', nutrient: 'โปรตีน', category: 'energy', benefit: 'โปรตีนมาตรฐานสูง บำรุงเซลล์ประสาทและสายตาด้วยโคลีน', scienceFact: 'ไข่ขาวมีอัลบูมิน ช่วยสร้างภูมิคุ้มกันและเนื้อเยื่อ', emoji: '🥚', detailNutrients: 'โปรตีนมาตรฐาน, โคลีน, วิตามิน A' },
+      { id: 'tofu', name: 'เต้าหู้ถั่วเหลือง', nutrient: 'โปรตีน', category: 'energy', benefit: 'โปรตีนจากพืช ซ่อมแซมส่วนที่สึกหรอ ไร้คอเลสเตอรอล', scienceFact: 'มีไอโซฟลาโวนช่วยบำรุงกระดูกและปรับสมดุลฮอร์โมน', emoji: '🧈', detailNutrients: 'โปรตีนพืช, ไอโซฟลาโวน, แคลเซียม' },
+
+      // ไขมัน
+      { id: 'oil', name: 'น้ำมันมะกอก', nutrient: 'ไขมัน', category: 'energy', benefit: 'ไขมันไม่อิ่มตัวตำแหน่งเดียว ช่วยดูดซึมวิตามิน A, D, E, K', scienceFact: 'ช่วยละลายวิตามินที่ละลายในไขมันเข้าสู่กระแสเลือด', emoji: '🫒', detailNutrients: 'ไขมันดี (HDL), วิตามิน E, สารต้านอนุมูลอิสระ' },
+      { id: 'avocado', name: 'อะโวคาโด', nutrient: 'ไขมัน', category: 'energy', benefit: 'กรดไขมันดีบำรุงหัวใจ และช่วยปกป้องเยื่อหุ้มเซลล์', scienceFact: 'ไขมันดีช่วยลดคอเลสเตอรอลตัวร้าย (LDL) ในหลอดเลือด', emoji: '🥑', detailNutrients: 'กรดไขมันโอเลอิก, ไฟเบอร์, วิตามิน E' },
+      { id: 'butter', name: 'เนยสด', nutrient: 'ไขมัน', category: 'energy', benefit: 'ให้พลังงานและความอบอุ่นแก่ร่างกายในปริมาณสูง', scienceFact: 'สร้างชั้นไขมันใต้ผิวหนังเพื่อรักษาอุณหภูมิร่างกาย', emoji: '🧀', detailNutrients: 'กรดไขมันอิ่มตัว, วิตามิน A, พลังงานสูง' },
+      { id: 'almond', name: 'อัลมอนด์', nutrient: 'ไขมัน', category: 'energy', benefit: 'ไขมันดี กรดไขมันจำเป็น และวิตามิน E บำรุงผิวพรรณ', scienceFact: 'ปกป้องผนังเซลล์ไม่ให้ถูกทำลายจากสารอนุมูลอิสระ', emoji: '🥜', detailNutrients: 'ไขมันไม่อิ่มตัว, วิตามิน E, แมกนีเซียม' },
+
+      // วิตามิน
+      { id: 'orange', name: 'ส้มสด', nutrient: 'วิตามิน', category: 'non-energy', benefit: 'ป้องกันโรคเลือดออกตามไรฟัน เสริมภูมิคุ้มกันด้วยวิตามินซี', scienceFact: 'วิตามินซีช่วยกระตุ้นการทำงานของเม็ดเลือดขาว', emoji: '🍊', detailNutrients: 'วิตามิน C สูง, สารฟลาโวนอยด์, ใยอาหาร' },
+      { id: 'guava', name: 'ฝรั่ง', nutrient: 'วิตามิน', category: 'non-energy', benefit: 'วิตามินซีสูงมาก ช่วยป้องกันหวัดและสร้างคอลลาเจน', scienceFact: 'วิตามินซีช่วยการสร้างคอลลาเจนใต้ชั้นผิวหนังและหลอดเลือด', emoji: '🍐', detailNutrients: 'วิตามิน C เข้มข้น, เพกติน, สารต้านอนุมูลอิสระ' },
+      { id: 'carrot', name: 'แครอท', nutrient: 'วิตามิน', category: 'non-energy', benefit: 'ช่วยบำรุงสายตาและการมองเห็นในที่มืดด้วยวิตามินเอ', scienceFact: 'เบต้าแคโรทีนเปลี่ยนเป็นวิตามินเอที่จอตา (Retina)', emoji: '🥕', detailNutrients: 'เบต้าแคโรทีน (วิตามิน A), วิตามิน K' },
+      { id: 'broccoli', name: 'บร็อคโคลี่', nutrient: 'วิตามิน', category: 'non-energy', benefit: 'บำรุงผิวพรรณ ต่อต้านอนุมูลอิสระ มีวิตามิน K บำรุงเลือด', scienceFact: 'ซัลโฟราเฟนช่วยต่อต้านเซลล์ผิดปกติและบำรุงภูมิคุ้มกัน', emoji: '🥦', detailNutrients: 'วิตามิน C, วิตามิน K, ซัลโฟราเฟน' },
+
+      // เกลือแร่
+      { id: 'milk', name: 'นมสด', nutrient: 'เกลือแร่', category: 'non-energy', benefit: 'เสริมสร้างกระดูกและฟันให้แข็งแรงด้วยแคลเซียม', scienceFact: 'แคลเซียมทำงานร่วมกับฟอสฟอรัสในการสร้างความหนาแน่นกระดูก', emoji: '🥛', detailNutrients: 'แคลเซียม, ฟอสฟอรัส, วิตามิน D' },
+      { id: 'spinach', name: 'ผักโขม', nutrient: 'เกลือแร่', category: 'non-energy', benefit: 'ป้องกันโรคโลหิตจาง บำรุงเม็ดเลือดแดงด้วยธาตุเหล็ก', scienceFact: 'ธาตุเหล็กเป็นส่วนประกอบสำคัญของฮีโมโกลบินในเม็ดเลือด', emoji: '🥬', detailNutrients: 'ธาตุเหล็ก, โฟเลต, แคลเซียม' },
+      { id: 'shrimp', name: 'กุ้งทะเล', nutrient: 'เกลือแร่', category: 'non-energy', benefit: 'ป้องกันโรคคอพอก บำรุงต่อมไทรอยด์ด้วยไอโอดีน', scienceFact: 'ไอโอดีนสังเคราะห์ฮอร์โมนไทรอยด์ที่คุมการเผาผลาญพลังงาน', emoji: '🦐', detailNutrients: 'ไอโอดีน, ซีลีเนียม, โปรตีน' },
+      { id: 'banana', name: 'กล้วยหอม', nutrient: 'เกลือแร่', category: 'non-energy', benefit: 'ควบคุมสมดุลน้ำและการทำงานของกล้ามเนื้อด้วยโพแทสเซียม', scienceFact: 'โพแทสเซียมป้องกันการเกิดตะคริวและควบคุมความดันเลือด', emoji: '🍌', detailNutrients: 'โพแทสเซียม, แมกนีเซียม, วิตามิน B6' },
+
+      // น้ำ
+      { id: 'water', name: 'น้ำดื่มสะอาด', nutrient: 'น้ำ', category: 'non-energy', benefit: 'ปรับอุณหภูมิร่างกาย ลำเลียงสารอาหาร และขับของเสีย', scienceFact: 'ร่างกายมนุษย์มีน้ำเป็นส่วนประกอบกว่า 60-70%', emoji: '💧', detailNutrients: 'น้ำบริสุทธิ์ (H2O), แร่ธาตุสมดุล' },
+      { id: 'watermelon', name: 'แตงโม', nutrient: 'น้ำ', category: 'non-energy', benefit: 'เติมน้ำ ดับกระหาย และให้ไลโคปีนบำรุงหัวใจ', scienceFact: 'มีปริมาณน้ำสูงถึง 92% ช่วยระบายความร้อนในร่างกาย', emoji: '🍉', detailNutrients: 'น้ำธรรมชาติ 92%, ไลโคปีน, ซิสทรูลีน' },
+      { id: 'coconut', name: 'น้ำมะพร้าว', nutrient: 'น้ำ', category: 'non-energy', benefit: 'รักษาสมดุลน้ำและอิเล็กโทรไลต์ในร่างกายอย่างรวดเร็ว', scienceFact: 'มีเกลือแร่ธรรมชาติทดแทนการสูญเสียเหงื่อได้ดีเยี่ยม', emoji: '🥥', detailNutrients: 'น้ำอิเล็กโทรไลต์, โพแทสเซียม, โซเดียม' }
+    ];
+
+    // LEVEL QUESTION CONFIGURATIONS
+    const LEVEL_CONFIGS = {
+      1: {
+        name: 'ด่าน 1: สารอาหารหลักให้พลังงาน',
+        timeLimit: 45,
+        fallSpeedMin: 2.2,
+        fallSpeedMax: 3.5,
+        spawnInterval: 1300,
+        objectives: [
+          { targetType: 'nutrient', targetValue: 'คาร์โบไฮเดรต', text: 'งับอาหารประเภท "คาร์โบไฮเดรต" (แหล่งพลังงานหลักของร่างกาย)!' },
+          { targetType: 'nutrient', targetValue: 'โปรตีน', text: 'งับอาหารประเภท "โปรตีน" (ซ่อมแซมส่วนที่สึกหรอ & สร้างกล้ามเนื้อ)!' },
+          { targetType: 'nutrient', targetValue: 'ไขมัน', text: 'งับอาหารประเภท "ไขมัน" (ให้อบอุ่น & ละลายวิตามิน A D E K)!' }
+        ]
+      },
+      2: {
+        name: 'ด่าน 2: วิตามิน เกลือแร่ และน้ำ',
+        timeLimit: 40,
+        fallSpeedMin: 2.8,
+        fallSpeedMax: 4.2,
+        spawnInterval: 1100,
+        objectives: [
+          { targetType: 'nutrient', targetValue: 'วิตามิน', text: 'งับอาหารที่มี "วิตามิน" สูง (บำรุงผิวพรรณ สายตา & ภูมิคุ้มกัน)!' },
+          { targetType: 'nutrient', targetValue: 'เกลือแร่', text: 'งับอาหารที่มี "เกลือแร่" (เสริมกระดูก แข็งแรง & สมดุลเลือด)!' },
+          { targetType: 'nutrient', targetValue: 'น้ำ', text: 'งับ "น้ำ/ผลไม้ฉ่ำน้ำ" (ปรับอุณหภูมิร่างกาย & ลำเลียงสารอาหาร)!' }
+        ]
+      },
+      3: {
+        name: 'ด่าน 3: ประโยชน์สุขภาพและวิทยาศาสตร์ประยุกต์',
+        timeLimit: 35,
+        fallSpeedMin: 3.5,
+        fallSpeedMax: 5.2,
+        spawnInterval: 900,
+        objectives: [
+          { targetType: 'benefit', targetValue: 'บำรุงสายตา', text: 'งับอาหารที่ช่วย "บำรุงสายตา" (วิตามินเอ / เบต้าแคโรทีน)!' },
+          { targetType: 'benefit', targetValue: 'กระดูก', text: 'งับอาหารที่ช่วย "สร้างกระดูกและฟันให้แข็งแรง" (แคลเซียม)!' },
+          { targetType: 'benefit', targetValue: 'ซ่อมแซม', text: 'งับอาหารที่ช่วย "ซ่อมแซมส่วนที่สึกหรอของเซลล์"!' },
+          { targetType: 'benefit', targetValue: 'เลือดออกตามไรฟัน', text: 'งับอาหารที่ช่วย "ป้องกันโรคเลือดออกตามไรฟัน" (วิตามินซี)!' }
+        ]
+      }
+    };
+
+    /* ==========================================================================
+       2. WEB AUDIO SYNTHESIZER ENGINE (Procedural BGM & Realistic Munch SFX)
+       ========================================================================== */
+    class AudioEngine {
+      constructor() {
+        this.ctx = null;
+        this.bgmNode = null;
+        this.isMuted = false;
+        this.isPlayingBgm = false;
+        this.bgmTimer = null;
+      }
+
+      init() {
+        if (!this.ctx) {
+          const AudioContext = window.AudioContext || window.webkitAudioContext;
+          this.ctx = new AudioContext();
+        }
+        if (this.ctx.state === 'suspended') {
+          this.ctx.resume();
+        }
+      }
+
+      playChomp() {
+        // Realistic crunch / munching audio effect
+        if (this.isMuted) return;
+        this.init();
+        const now = this.ctx.currentTime;
+
+        // Crunch Noise Burst
+        const bufferSize = this.ctx.sampleRate * 0.12;
+        const buffer = this.ctx.createBuffer(1, bufferSize, this.ctx.sampleRate);
+        const data = buffer.getChannelData(0);
+        for (let i = 0; i < bufferSize; i++) {
+          data[i] = (Math.random() * 2 - 1) * Math.exp(-i / (bufferSize * 0.3));
+        }
+
+        const noise = this.ctx.createBufferSource();
+        noise.buffer = buffer;
+
+        const filter = this.ctx.createBiquadFilter();
+        filter.type = 'bandpass';
+        filter.frequency.setValueAtTime(1200, now);
+        filter.Q.setValueAtTime(3.0, now);
+
+        const gain = this.ctx.createGain();
+        gain.gain.setValueAtTime(0.6, now);
+        gain.gain.exponentialRampToValueAtTime(0.01, now + 0.12);
+
+        noise.connect(filter);
+        filter.connect(gain);
+        gain.connect(this.ctx.destination);
+
+        noise.start(now);
+
+        // Pitch Pop Tone
+        const osc = this.ctx.createOscillator();
+        const toneGain = this.ctx.createGain();
+        osc.type = 'triangle';
+        osc.frequency.setValueAtTime(350, now);
+        osc.frequency.exponentialRampToValueAtTime(150, now + 0.08);
+
+        toneGain.gain.setValueAtTime(0.4, now);
+        toneGain.gain.exponentialRampToValueAtTime(0.01, now + 0.08);
+
+        osc.connect(toneGain);
+        toneGain.connect(this.ctx.destination);
+
+        osc.start(now);
+        osc.stop(now + 0.08);
+      }
+
+      playCorrect() {
+        if (this.isMuted) return;
+        this.init();
+        const now = this.ctx.currentTime;
+        
+        // Upbeat major chord arpeggio (C5 - E5 - G5 - C6)
+        const notes = [523.25, 659.25, 783.99, 1046.50];
+        notes.forEach((freq, idx) => {
+          const osc = this.ctx.createOscillator();
+          const gain = this.ctx.createGain();
+          osc.type = 'sine';
+          osc.frequency.setValueAtTime(freq, now + idx * 0.05);
+
+          gain.gain.setValueAtTime(0.25, now + idx * 0.05);
+          gain.gain.exponentialRampToValueAtTime(0.001, now + idx * 0.05 + 0.2);
+
+          osc.connect(gain);
+          gain.connect(this.ctx.destination);
+
+          osc.start(now + idx * 0.05);
+          osc.stop(now + idx * 0.05 + 0.2);
+        });
+      }
+
+      playWrong() {
+        if (this.isMuted) return;
+        this.init();
+        const now = this.ctx.currentTime;
+
+        const osc = this.ctx.createOscillator();
+        const gain = this.ctx.createGain();
+        osc.type = 'sawtooth';
+        osc.frequency.setValueAtTime(220, now);
+        osc.frequency.exponentialRampToValueAtTime(90, now + 0.3);
+
+        gain.gain.setValueAtTime(0.35, now);
+        gain.gain.exponentialRampToValueAtTime(0.01, now + 0.3);
+
+        osc.connect(gain);
+        gain.connect(this.ctx.destination);
+
+        osc.start(now);
+        osc.stop(now + 0.3);
+      }
+
+      playCombo() {
+        if (this.isMuted) return;
+        this.init();
+        const now = this.ctx.currentTime;
+        const notes = [440, 554.37, 659.25, 880];
+        notes.forEach((freq, idx) => {
+          const osc = this.ctx.createOscillator();
+          const gain = this.ctx.createGain();
+          osc.type = 'triangle';
+          osc.frequency.setValueAtTime(freq, now + idx * 0.06);
+
+          gain.gain.setValueAtTime(0.3, now + idx * 0.06);
+          gain.gain.exponentialRampToValueAtTime(0.01, now + idx * 0.06 + 0.25);
+
+          osc.connect(gain);
+          gain.connect(this.ctx.destination);
+
+          osc.start(now + idx * 0.06);
+          osc.stop(now + idx * 0.06 + 0.25);
+        });
+      }
+
+      playMouthOpenPop() {
+        if (this.isMuted) return;
+        this.init();
+        const now = this.ctx.currentTime;
+        const osc = this.ctx.createOscillator();
+        const gain = this.ctx.createGain();
+        osc.type = 'sine';
+        osc.frequency.setValueAtTime(180, now);
+        osc.frequency.exponentialRampToValueAtTime(450, now + 0.05);
+
+        gain.gain.setValueAtTime(0.2, now);
+        gain.gain.exponentialRampToValueAtTime(0.01, now + 0.05);
+
+        osc.connect(gain);
+        gain.connect(this.ctx.destination);
+
+        osc.start(now);
+        osc.stop(now + 0.05);
+      }
+
+      startBGM() {
+        if (this.isPlayingBgm) return;
+        this.isPlayingBgm = true;
+        this.loopBgmPattern();
+      }
+
+      loopBgmPattern() {
+        if (!this.isPlayingBgm) return;
+        this.init();
+        
+        // Upbeat background melody pattern
+        const melody = [
+          { note: 261.63, time: 0 },    // C4
+          { note: 329.63, time: 0.25 }, // E4
+          { note: 392.00, time: 0.5 },  // G4
+          { note: 523.25, time: 0.75 }, // C5
+          { note: 440.00, time: 1.0 },  // A4
+          { note: 349.23, time: 1.25 }, // F4
+          { note: 392.00, time: 1.5 }   // G4
+        ];
+
+        const now = this.ctx.currentTime;
+        melody.forEach(item => {
+          if (this.isMuted) return;
+          const osc = this.ctx.createOscillator();
+          const gain = this.ctx.createGain();
+          osc.type = 'sine';
+          osc.frequency.setValueAtTime(item.note, now + item.time);
+
+          gain.gain.setValueAtTime(0.04, now + item.time);
+          gain.gain.exponentialRampToValueAtTime(0.001, now + item.time + 0.2);
+
+          osc.connect(gain);
+          gain.connect(this.ctx.destination);
+
+          osc.start(now + item.time);
+          osc.stop(now + item.time + 0.2);
+        });
+
+        this.bgmTimer = setTimeout(() => {
+          if (this.isPlayingBgm) this.loopBgmPattern();
+        }, 1800);
+      }
+
+      stopBGM() {
+        this.isPlayingBgm = false;
+        clearTimeout(this.bgmTimer);
+      }
+
+      toggleMute() {
+        this.isMuted = !this.isMuted;
+        return this.isMuted;
+      }
+    }
+
+    const soundEngine = new AudioEngine();
+
+    /* ==========================================================================
+       3. STATE VARIABLES & CONTROLS
+       ========================================================================== */
+    let currentLevel = 1;
+    let selectedStartLevel = 1;
+    let score = 0;
+    let combo = 0;
+    let maxCombo = 0;
+    let correctCount = 0;
+    let totalAttempts = 0;
+    let timeLeft = 45;
+    let gameActive = false;
+    let isMouthOpen = false;
+    let prevMouthState = false;
+    let mouthPos = { x: 0.5, y: 0.5 };
+    let controlMode = 'camera';
+    let currentObjective = null;
+
+    let fallingFoods = [];
+    let particles = [];
+    let floatingTexts = [];
+    
+    let timerInterval = null;
+    let spawnTimer = null;
+    let lastFrameTime = performance.now();
+    let fps = 60;
+
+    const canvas = document.getElementById('gameCanvas');
+    const ctx = canvas.getContext('2d');
+    const video = document.getElementById('webcamVideo');
+
+    // UI Nodes
+    const scoreText = document.getElementById('scoreText');
+    const levelBadge = document.getElementById('levelBadge');
+    const timerText = document.getElementById('timerText');
+    const comboContainer = document.getElementById('comboContainer');
+    const comboText = document.getElementById('comboText');
+    const objectiveQuestion = document.getElementById('objectiveQuestion');
+    const mouthStatusDot = document.getElementById('mouthStatusDot');
+    const mouthStatusLabel = document.getElementById('mouthStatusLabel');
+    const fpsCounter = document.getElementById('fpsCounter');
+    const damageOverlay = document.getElementById('damageOverlay');
+
+    // Educational Banner Nodes
+    const educationBanner = document.getElementById('educationBanner');
+    const eduEmoji = document.getElementById('eduEmoji');
+    const eduFoodName = document.getElementById('eduFoodName');
+    const eduNutrientTag = document.getElementById('eduNutrientTag');
+    const eduBenefit = document.getElementById('eduBenefit');
+    const eduFactText = document.getElementById('eduFactText');
+
+    // Modals
+    const startModal = document.getElementById('startModal');
+    const endModal = document.getElementById('endModal');
+    const encyclopediaModal = document.getElementById('encyclopediaModal');
+
+    function resizeCanvas() {
+      canvas.width = window.innerWidth;
+      canvas.height = window.innerHeight;
+    }
+    window.addEventListener('resize', resizeCanvas);
+    resizeCanvas();
+
+    /* ==========================================================================
+       4. WEBAR FACE MESH & MOUTH TRACKING ENGINE
+       ========================================================================== */
+    let faceMesh = null;
+    let cameraUtils = null;
+
+    function initMediaPipe() {
+      faceMesh = new FaceMesh({
+        locateFile: (file) => `https://cdn.jsdelivr.net/npm/@mediapipe/face_mesh/${file}`
+      });
+
+      faceMesh.setOptions({
+        maxNumFaces: 1,
+        refineLandmarks: true,
+        minDetectionConfidence: 0.5,
+        minTrackingConfidence: 0.5
+      });
+
+      faceMesh.onResults(onFaceMeshResults);
+
+      cameraUtils = new Camera(video, {
+        onFrame: async () => {
+          if (controlMode === 'camera') {
+            await faceMesh.send({ image: video });
+          }
+        },
+        width: 1280,
+        height: 720
+      });
+
+      cameraUtils.start().catch((err) => {
+        console.warn('กล้องไม่พร้อมทำงาน เปลี่ยนเป็นโหมด Touch/Mouse:', err);
+        switchControlMode('mouse');
+      });
+    }
+
+    function onFaceMeshResults(results) {
+      if (!gameActive || controlMode !== 'camera') return;
+
+      if (results.multiFaceLandmarks && results.multiFaceLandmarks.length > 0) {
+        const landmarks = results.multiFaceLandmarks[0];
+
+        // Lips Landmarks: Upper 13, Lower 14
+        const upperLip = landmarks[13];
+        const lowerLip = landmarks[14];
+
+        // Reference face height: Nose 1, Chin 152
+        const nose = landmarks[1];
+        const chin = landmarks[152];
+
+        const mouthDist = Math.hypot(lowerLip.x - upperLip.x, lowerLip.y - upperLip.y);
+        const faceHeight = Math.hypot(chin.x - nose.x, chin.y - nose.y);
+        const openRatio = mouthDist / (faceHeight || 0.1);
+
+        // Mirror correction X
+        mouthPos.x = 1.0 - ((upperLip.x + lowerLip.x) / 2);
+        mouthPos.y = (upperLip.y + lowerLip.y) / 2;
+
+        const OPEN_THRESHOLD = 0.14;
+        setMouthState(openRatio > OPEN_THRESHOLD);
+      } else {
+        setMouthState(false);
+      }
+    }
+
+    function setMouthState(open) {
+      isMouthOpen = open;
+      if (open && !prevMouthState) {
+        soundEngine.playMouthOpenPop();
+      }
+      prevMouthState = open;
+
+      if (open) {
+        mouthStatusDot.className = 'w-2.5 h-2.5 rounded-full bg-emerald-400 animate-ping';
+        mouthStatusLabel.textContent = 'สถานะปาก: อ้าปากอยู่! (READY TO EAT)';
+        mouthStatusLabel.className = 'font-bold text-emerald-300';
+      } else {
+        mouthStatusDot.className = 'w-2.5 h-2.5 rounded-full bg-red-500 animate-pulse';
+        mouthStatusLabel.textContent = 'สถานะปาก: หุบปาก';
+        mouthStatusLabel.className = 'font-bold text-slate-300';
+      }
+    }
+
+    /* ==========================================================================
+       5. FALLBACK CONTROLS & AUDIO TOGGLES
+       ========================================================================== */
+    function setupFallbackControls() {
+      window.addEventListener('mousemove', (e) => {
+        if (controlMode === 'mouse') {
+          mouthPos.x = e.clientX / window.innerWidth;
+          mouthPos.y = e.clientY / window.innerHeight;
+        }
+      });
+
+      window.addEventListener('mousedown', () => {
+        if (controlMode === 'mouse') setMouthState(true);
+      });
+
+      window.addEventListener('mouseup', () => {
+        if (controlMode === 'mouse') setMouthState(false);
+      });
+
+      window.addEventListener('touchmove', (e) => {
+        if (controlMode === 'mouse' && e.touches.length > 0) {
+          mouthPos.x = e.touches[0].clientX / window.innerWidth;
+          mouthPos.y = e.touches[0].clientY / window.innerHeight;
+          setMouthState(true);
+        }
+      });
+
+      window.addEventListener('touchend', () => {
+        if (controlMode === 'mouse') setMouthState(false);
+      });
+    }
+
+    function switchControlMode(mode) {
+      controlMode = mode;
+      const modeText = document.getElementById('controlModeText');
+      const modeIcon = document.getElementById('controlModeIcon');
+
+      if (mode === 'camera') {
+        modeText.textContent = 'AR Cam';
+        modeIcon.textContent = '📹';
+      } else {
+        modeText.textContent = 'Touch/Mouse';
+        modeIcon.textContent = '🖱️';
+      }
+    }
+
+    document.getElementById('toggleControlsBtn').addEventListener('click', () => {
+      switchControlMode(controlMode === 'camera' ? 'mouse' : 'camera');
+    });
+
+    document.getElementById('toggleAudioBtn').addEventListener('click', () => {
+      const isMuted = soundEngine.toggleMute();
+      document.getElementById('audioIcon').textContent = isMuted ? '🔇' : '🎵';
+    });
+
+    /* ==========================================================================
+       6. GAME CORE MECHANICS & EDUCATIONAL FEEDBACK
+       ========================================================================== */
+    function selectStartLevel(lvl) {
+      selectedStartLevel = lvl;
+      document.querySelectorAll('.lvl-select-btn').forEach((btn, idx) => {
+        if (idx + 1 === lvl) {
+          btn.className = 'lvl-select-btn py-2.5 px-1 text-xs rounded-xl border border-blue-400 bg-blue-600/50 text-blue-100 font-bold transition';
+        } else {
+          btn.className = 'lvl-select-btn py-2.5 px-1 text-xs rounded-xl border border-white/10 bg-white/5 text-slate-400 font-bold hover:bg-white/10 transition';
+        }
+      });
+    }
+
+    function startLevel(lvl) {
+      currentLevel = lvl;
+      const config = LEVEL_CONFIGS[currentLevel];
+
+      score = 0;
+      combo = 0;
+      maxCombo = 0;
+      correctCount = 0;
+      totalAttempts = 0;
+      timeLeft = config.timeLimit;
+      fallingFoods = [];
+      particles = [];
+      floatingTexts = [];
+      gameActive = true;
+
+      // Randomize Objective
+      const objIndex = Math.floor(Math.random() * config.objectives.length);
+      currentObjective = config.objectives[objIndex];
+
+      // Update UI Header
+      levelBadge.textContent = config.name;
+      scoreText.textContent = score;
+      timerText.textContent = `${timeLeft}s`;
+      objectiveQuestion.textContent = currentObjective.text;
+      comboContainer.classList.add('hidden');
+
+      // Modals
+      startModal.classList.add('hidden');
+      endModal.classList.add('hidden');
+      encyclopediaModal.classList.add('hidden');
+
+      // Sound Engine BGM
+      soundEngine.startBGM();
+
+      // Timers
+      clearInterval(timerInterval);
+      clearInterval(spawnTimer);
+
+      timerInterval = setInterval(() => {
+        if (!gameActive) return;
+        timeLeft--;
+        timerText.textContent = `${timeLeft}s`;
+
+        if (timeLeft <= 10) {
+          timerText.className = 'text-base md:text-xl font-black text-red-400 animate-pulse';
+        } else {
+          timerText.className = 'text-base md:text-xl font-black text-emerald-400';
+        }
+
+        if (timeLeft <= 0) endGame(true);
+      }, 1000);
+
+      spawnTimer = setInterval(() => {
+        if (gameActive) spawnFoodItem();
+      }, config.spawnInterval);
+    }
+
+    function spawnFoodItem() {
+      const config = LEVEL_CONFIGS[currentLevel];
+      
+      let selectedFood;
+      const isCorrectOption = Math.random() < 0.55;
+
+      if (isCorrectOption) {
+        const matching = FOOD_DATABASE.filter(f => {
+          if (currentObjective.targetType === 'nutrient') return f.nutrient === currentObjective.targetValue;
+          if (currentObjective.targetType === 'benefit') return f.benefit.includes(currentObjective.targetValue) || f.scienceFact.includes(currentObjective.targetValue);
+          return false;
+        });
+        selectedFood = matching[Math.floor(Math.random() * matching.length)] || FOOD_DATABASE[0];
+      } else {
+        selectedFood = FOOD_DATABASE[Math.floor(Math.random() * FOOD_DATABASE.length)];
+      }
+
+      const radius = Math.min(canvas.width, canvas.height) * 0.055;
+      fallingFoods.push({
+        ...selectedFood,
+        x: Math.random() * (canvas.width - radius * 2.5) + radius * 1.25,
+        y: -radius * 2,
+        radius: radius,
+        speedY: (Math.random() * (config.fallSpeedMax - config.fallSpeedMin) + config.fallSpeedMin) * (canvas.height / 700),
+        rotation: Math.random() * Math.PI * 2,
+        rotSpeed: (Math.random() - 0.5) * 0.02
+      });
+    }
+
+    function checkCollisions() {
+      if (!gameActive) return;
+
+      const px = mouthPos.x * canvas.width;
+      const py = mouthPos.y * canvas.height;
+      const mouthRadius = canvas.width * 0.065;
+
+      for (let i = fallingFoods.length - 1; i >= 0; i--) {
+        const item = fallingFoods[i];
+        const dist = Math.hypot(item.x - px, item.y - py);
+
+        // Check mouth munch collision
+        if (dist < (item.radius + mouthRadius) && isMouthOpen) {
+          totalAttempts++;
+          
+          let isCorrect = false;
+          if (currentObjective.targetType === 'nutrient' && item.nutrient === currentObjective.targetValue) {
+            isCorrect = true;
+          } else if (currentObjective.targetType === 'benefit' && (item.benefit.includes(currentObjective.targetValue) || item.scienceFact.includes(currentObjective.targetValue))) {
+            isCorrect = true;
+          }
+
+          soundEngine.playChomp();
+
+          if (isCorrect) {
+            correctCount++;
+            combo++;
+            if (combo > maxCombo) maxCombo = combo;
+
+            const comboMultiplier = combo >= 3 ? (combo >= 5 ? 3 : 2) : 1;
+            const pointsGained = 100 * comboMultiplier;
+            score += pointsGained;
+
+            if (comboMultiplier > 1) soundEngine.playCombo();
+            else soundEngine.playCorrect();
+
+            createParticles(item.x, item.y, '#34d399', 25);
+            createFloatingText(`+${pointsGained} ${comboMultiplier > 1 ? '🔥x' + comboMultiplier : ''}`, item.x, item.y, '#34d399');
+            createFloatingText(`+${item.detailNutrients.split(',')[0]}`, item.x, item.y - 25, '#f59e0b');
+
+            showEducationalBanner(item, true);
+          } else {
+            combo = 0;
+            score = Math.max(0, score - 50);
+            soundEngine.playWrong();
+            triggerDamageFlash();
+            createParticles(item.x, item.y, '#ef4444', 18);
+            createFloatingText(`-50 ❌`, item.x, item.y, '#ef4444');
+
+            showEducationalBanner(item, false);
+          }
+
+          scoreText.textContent = score;
+          if (combo >= 2) {
+            comboContainer.classList.remove('hidden');
+            comboText.textContent = `x${combo} COMBO!`;
+          } else {
+            comboContainer.classList.add('hidden');
+          }
+
+          fallingFoods.splice(i, 1);
+        }
+      }
+    }
+
+    function showEducationalBanner(item, isCorrect) {
+      eduEmoji.textContent = item.emoji;
+      eduFoodName.textContent = item.name;
+      eduFoodName.className = `font-extrabold text-base md:text-lg truncate ${isCorrect ? 'text-emerald-300' : 'text-red-300'}`;
+      
+      eduNutrientTag.textContent = `หมู่: ${item.nutrient}`;
+      eduBenefit.textContent = item.benefit;
+      eduFactText.textContent = item.scienceFact;
+
+      educationBanner.classList.remove('opacity-0', 'translate-y-4');
+      educationBanner.classList.add('opacity-100', 'translate-y-0');
+
+      clearTimeout(educationBanner.timeout);
+      educationBanner.timeout = setTimeout(() => {
+        educationBanner.classList.remove('opacity-100', 'translate-y-0');
+        educationBanner.classList.add('opacity-0', 'translate-y-4');
+      }, 3200);
+    }
+
+    /* ==========================================================================
+       7. GRAPHICS & CANVAS REALISTIC RENDER ENGINE
+       ========================================================================= */
+    function createParticles(x, y, color, count = 20) {
+      for (let i = 0; i < count; i++) {
+        const angle = Math.random() * Math.PI * 2;
+        const speed = Math.random() * 7 + 2;
+        particles.push({
+          x: x,
+          y: y,
+          vx: Math.cos(angle) * speed,
+          vy: Math.sin(angle) * speed,
+          radius: Math.random() * 5 + 2,
+          color: color,
+          alpha: 1.0,
+          decay: Math.random() * 0.03 + 0.02
+        });
+      }
+    }
+
+    function createFloatingText(text, x, y, color) {
+      floatingTexts.push({
+        text: text,
+        x: x,
+        y: y,
+        vy: -2.2,
+        alpha: 1.0,
+        color: color
+      });
+    }
+
+    function triggerDamageFlash() {
+      damageOverlay.style.opacity = '1';
+      document.getElementById('appContainer').classList.add('screen-shake');
+      setTimeout(() => {
+        damageOverlay.style.opacity = '0';
+        document.getElementById('appContainer').classList.remove('screen-shake');
+      }, 350);
+    }
+
+    function drawLoop(timestamp) {
+      const dt = timestamp - lastFrameTime;
+      lastFrameTime = timestamp;
+      if (dt > 0) fps = Math.round(1000 / dt);
+      fpsCounter.textContent = `${fps} FPS`;
+
+      ctx.clearRect(0, 0, canvas.width, canvas.height);
+
+      // 1. Video AR Background or Sci-Fi Gradient Background
+      if (controlMode === 'camera' && video.readyState === 4) {
+        ctx.save();
+        ctx.translate(canvas.width, 0);
+        ctx.scale(-1, 1);
+        ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
+        ctx.restore();
+
+        // Soft dark tint for contrast
+        ctx.fillStyle = 'rgba(15, 23, 42, 0.45)';
+        ctx.fillRect(0, 0, canvas.width, canvas.height);
+      } else {
+        const grad = ctx.createLinearGradient(0, 0, 0, canvas.height);
+        grad.addColorStop(0, '#090d16');
+        grad.addColorStop(1, '#1e1b4b');
+        ctx.fillStyle = grad;
+        ctx.fillRect(0, 0, canvas.width, canvas.height);
+      }
+
+      // 2. Render Food Badges with Specular Highlights & Depth
+      for (let i = fallingFoods.length - 1; i >= 0; i--) {
+        const item = fallingFoods[i];
+        
+        if (gameActive) {
+          item.y += item.speedY;
+          item.rotation += item.rotSpeed;
+        }
+
+        ctx.save();
+        ctx.translate(item.x, item.y);
+        ctx.rotate(item.rotation);
+
+        // Outer Shadow & Glow
+        ctx.shadowColor = 'rgba(0, 0, 0, 0.5)';
+        ctx.shadowBlur = 12;
+        ctx.shadowOffsetY = 6;
+
+        // Realistic Badge Gradient Glass Disk
+        const grad = ctx.createRadialGradient(-item.radius * 0.3, -item.radius * 0.3, 2, 0, 0, item.radius);
+        grad.addColorStop(0, 'rgba(255, 255, 255, 0.45)');
+        grad.addColorStop(0.7, 'rgba(30, 41, 59, 0.85)');
+        grad.addColorStop(1, 'rgba(15, 23, 42, 0.95)');
+
+        ctx.beginPath();
+        ctx.arc(0, 0, item.radius, 0, Math.PI * 2);
+        ctx.fillStyle = grad;
+        ctx.fill();
+
+        // Glowing Rim Light Ring
+        ctx.lineWidth = 3;
+        ctx.strokeStyle = 'rgba(255, 255, 255, 0.6)';
+        ctx.stroke();
+
+        // 3D Specular Highlight Arc
+        ctx.beginPath();
+        ctx.arc(0, 0, item.radius * 0.8, Math.PI * 1.15, Math.PI * 1.85);
+        ctx.lineWidth = 3;
+        ctx.strokeStyle = 'rgba(255, 255, 255, 0.8)';
+        ctx.stroke();
+
+        // Emoji Food Asset
+        ctx.shadowBlur = 0;
+        ctx.font = `${item.radius * 1.15}px sans-serif`;
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillText(item.emoji, 0, 0);
+
+        ctx.restore();
+
+        // Label name underneath badge
+        ctx.save();
+        ctx.fillStyle = '#ffffff';
+        ctx.font = '800 13px Prompt, sans-serif';
+        ctx.textAlign = 'center';
+        ctx.shadowColor = 'rgba(0,0,0,0.9)';
+        ctx.shadowBlur = 6;
+        ctx.fillText(item.name, item.x, item.y + item.radius + 15);
+
+        // Nutrient Category Sub-Tag
+        ctx.fillStyle = '#f59e0b';
+        ctx.font = '600 10px Prompt, sans-serif';
+        ctx.fillText(`[${item.nutrient}]`, item.x, item.y + item.radius + 28);
+        ctx.restore();
+
+        if (item.y > canvas.height + item.radius * 2) {
+          fallingFoods.splice(i, 1);
+        }
+      }
+
+      // 3. Render Target Mouth Visual Overlay
+      const px = mouthPos.x * canvas.width;
+      const py = mouthPos.y * canvas.height;
+      const mouthRadius = canvas.width * 0.065;
+
+      ctx.save();
+      ctx.beginPath();
+      ctx.arc(px, py, mouthRadius, 0, Math.PI * 2);
+      ctx.lineWidth = isMouthOpen ? 6 : 3;
+      ctx.strokeStyle = isMouthOpen ? '#34d399' : '#f43f5e';
+      ctx.shadowColor = isMouthOpen ? '#34d399' : '#f43f5e';
+      ctx.shadowBlur = isMouthOpen ? 25 : 10;
+      ctx.stroke();
+
+      // Inner mouth capture field
+      ctx.beginPath();
+      ctx.arc(px, py, isMouthOpen ? mouthRadius * 0.75 : mouthRadius * 0.25, 0, Math.PI * 2);
+      ctx.fillStyle = isMouthOpen ? 'rgba(52, 211, 153, 0.35)' : 'rgba(244, 63, 94, 0.15)';
+      ctx.fill();
+
+      // Label indicator above mouth cursor
+      ctx.fillStyle = '#ffffff';
+      ctx.font = '800 13px Prompt, sans-serif';
+      ctx.textAlign = 'center';
+      ctx.shadowColor = 'rgba(0,0,0,0.9)';
+      ctx.shadowBlur = 6;
+      ctx.fillText(isMouthOpen ? '😮 อ้าปากอยู่! (งับเลย)' : '👄 เลื่อนปากมางับอาหาร', px, py - mouthRadius - 12);
+      ctx.restore();
+
+      // 4. Particle Effects
+      for (let i = particles.length - 1; i >= 0; i--) {
+        const p = particles[i];
+        p.x += p.vx;
+        p.y += p.vy;
+        p.alpha -= p.decay;
+
+        if (p.alpha <= 0) {
+          particles.splice(i, 1);
+          continue;
+        }
+
+        ctx.save();
+        ctx.globalAlpha = p.alpha;
+        ctx.fillStyle = p.color;
+        ctx.beginPath();
+        ctx.arc(p.x, p.y, p.radius, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.restore();
+      }
+
+      // 5. Floating Text
+      for (let i = floatingTexts.length - 1; i >= 0; i--) {
+        const ft = floatingTexts[i];
+        ft.y += ft.vy;
+        ft.alpha -= 0.02;
+
+        if (ft.alpha <= 0) {
+          floatingTexts.splice(i, 1);
+          continue;
+        }
+
+        ctx.save();
+        ctx.globalAlpha = ft.alpha;
+        ctx.fillStyle = ft.color;
+        ctx.font = '900 20px Prompt, sans-serif';
+        ctx.textAlign = 'center';
+        ctx.shadowColor = 'rgba(0,0,0,0.9)';
+        ctx.shadowBlur = 8;
+        ctx.fillText(ft.text, ft.x, ft.y);
+        ctx.restore();
+      }
+
+      checkCollisions();
+      requestAnimationFrame(drawLoop);
+    }
+
+    /* ==========================================================================
+       8. END GAME SUMMARY & ENCYCLOPEDIA MODAL SYSTEM
+       ========================================================================== */
+    function endGame(victory = true) {
+      gameActive = false;
+      clearInterval(timerInterval);
+      clearInterval(spawnTimer);
+      soundEngine.stopBGM();
+
+      const accuracy = totalAttempts > 0 ? Math.round((correctCount / totalAttempts) * 100) : 0;
+
+      document.getElementById('finalScore').textContent = score;
+      document.getElementById('finalCombo').textContent = `${maxCombo}x`;
+      document.getElementById('finalAccuracy').textContent = `${accuracy}%`;
+
+      let stars = '⭐';
+      if (score >= 800) stars = '⭐⭐⭐';
+      else if (score >= 400) stars = '⭐⭐';
+      document.getElementById('starContainer').textContent = stars;
+
+      const nextLvlBtn = document.getElementById('nextLvlBtn');
+      if (currentLevel < 3) {
+        nextLvlBtn.textContent = '⏩ ไปด่านถัดไป';
+      } else {
+        nextLvlBtn.textContent = '🏆 ผ่านครบทุกด่าน!';
+      }
+
+      endModal.classList.remove('hidden');
+    }
+
+    function restartCurrentLevel() {
+      startLevel(currentLevel);
+    }
+
+    function nextLevelOrFinish() {
+      if (currentLevel < 3) {
+        startLevel(currentLevel + 1);
+      } else {
+        startLevel(1);
+      }
+    }
+
+    function openEncyclopedia() {
+      const grid = document.getElementById('encyclopediaGrid');
+      grid.innerHTML = '';
+
+      FOOD_DATABASE.forEach(food => {
+        const card = document.createElement('div');
+        card.className = 'glass-panel p-3.5 rounded-2xl flex items-start gap-3 border border-white/10 hover:border-amber-400/50 transition';
+        card.innerHTML = `
+          <div class="text-3xl p-2 bg-white/10 rounded-xl shrink-0 flex items-center justify-center">${food.emoji}</div>
+          <div class="flex-1 min-w-0">
+            <div class="flex items-center justify-between gap-1">
+              <h4 class="font-bold text-sm text-amber-300 truncate">${food.name}</h4>
+              <span class="text-[10px] px-2 py-0.5 rounded-full bg-blue-500/30 text-blue-200 font-bold shrink-0">${food.nutrient}</span>
+            </div>
+            <p class="text-xs text-slate-200 mt-1 leading-snug">${food.benefit}</p>
+            <div class="text-[11px] text-emerald-400 font-medium mt-1">🔬 คุณค่าทางโภชนาการ: ${food.detailNutrients}</div>
+          </div>
+        `;
+        grid.appendChild(card);
+      });
+
+      encyclopediaModal.classList.remove('hidden');
+    }
+
+    function closeEncyclopedia() {
+      encyclopediaModal.classList.add('hidden');
+    }
+
+    /* ==========================================================================
+       9. APPLICATION LAUNCH
+       ========================================================================== */
+    document.getElementById('startGameBtn').addEventListener('click', () => {
+      startLevel(selectedStartLevel);
+    });
+
+    window.onload = () => {
+      setupFallbackControls();
+      initMediaPipe();
+      requestAnimationFrame(drawLoop);
+    };
+  </script>
+</body>
+</html>
